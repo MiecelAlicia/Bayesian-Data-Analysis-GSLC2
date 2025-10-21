@@ -1,0 +1,212 @@
+---
+output:
+  word_document: default
+  html_document: default
+---
+
+# GSLC 2 Bayesian Data Analysis
+
+------------------------------------------------------------------------
+
+Group 3:
+
+:   Miecel Alicia Angel J - 2702327601
+
+    Natasha Kayla Cahyadi - 2702235891
+
+    Sherly Vaneza - 2702222163
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+### Calling Library
+
+```{r}
+library(rjags)
+library(dplyr)
+```
+
+### Open and Read File - Titanic Dataset
+
+```{r}
+df <- read.csv("titanic.csv", header = TRUE, sep = ",")
+```
+
+```{r}
+head(df)
+```
+
+### Check Data Type
+
+```{r}
+str(df)
+```
+
+### Topic Detail Description and Explanation
+
+The Titanic dataset offers a comprehensive glimpse into the passengers aboard the ill-fated RMS Titanic, which famously sank on its maiden voyage in April 1912 after colliding with an iceberg. This dataset contains a wealth of information about i**ndividual passengers, including demographics, ticket class, cabin information, family relationships, fare details, and most notably, survival outcomes.**
+
+These are the key attributes that the dataset offers:
+
+1.  **Passenger Class (Pclass)**: This categorical variable indicates the ticket class of each passenger, ranging from 1st class (wealthiest) to 3rd class (lower socioeconomic status).
+
+2.  **Name**: The names of passengers, providing insight into their identities.
+
+3.  **Sex**: Gender of passengers, categorized as male or female.
+
+4.  **Age**: Age of passengers, providing information about the demographic composition of the Titanic's passengers.
+
+5.  **SibSp**: Number of siblings/spouses aboard the Titanic, offering insight into family relationships.
+
+6.  **Parch**: Number of parents/children aboard the Titanic, indicating family size and composition.
+
+7.  **Ticket**: Ticket number, providing additional information about passenger accommodations and fare details.
+
+8.  **Fare**: Fare paid by each passenger, which can be indicative of their ticket class and economic status.
+
+9.  **Cabin**: Cabin number or location, offering insights into passenger accommodations.
+
+10. **Embarked**: Port of embarkation (C = Cherbourg, Q = Queenstown, S = Southampton), providing information about passengers' embarkation points.
+
+11. **Survived**: This binary variable indicates whether a passenger survived the disaster (1) or not (0), serving as the primary outcome variable for analyses.
+
+------------------------------------------------------------------------
+
+### Data Preprocessing
+
+> #### Checking missing values
+
+```{r}
+colSums(is.na(df))
+```
+
+There is 86 missing values in **Age** column and 1 missing value in **Fare** column
+
+> #### Deleting null values
+
+```{r}
+df <- na.omit(df)
+```
+
+> #### Deleting duplicates
+
+```{r}
+df <- df %>% 
+  distinct(.)
+```
+
+------------------------------------------------------------------------
+
+### Data Preparation
+
+```{r}
+burn <- 1000
+iters <- 5000
+chains <- 5
+```
+
+```{r}
+df <- df %>%
+  mutate(
+    Sex = ifelse(Sex == "male", 1, 0),        # Convert Sex to binary
+    Embarked_Q = ifelse(Embarked == "Q", 1, 0), 
+    Embarked_S = ifelse(Embarked == "S", 1, 0),
+    Embarked_C = ifelse(Embarked == "C", 1, 0)  # One-hot encoding for Embarked
+  ) %>%
+  select(-Name, -Ticket, -Cabin, -Embarked)  # Remove non-numeric or irrelevant columns
+
+# Extract predictors (X) and response (Y)
+Y <- df$Survived
+X <- scale(df %>% select(-PassengerId, -Survived))
+
+# Number of observations
+n <- nrow(df)
+```
+
+------------------------------------------------------------------------
+
+### Modelling
+
+```{r}
+mod <- textConnection("model{
+  for(i in 1:n){
+  Y[i] ~ dbern(pi[i])
+  logit(pi[i]) <- beta[1] + X[i,1]*beta[2] + X[i,2]*beta[3] +
+                  X[i,3]*beta[4] + X[i,4]*beta[5] + X[i,5]*beta[6]
+  }
+  for(j in 1:6){beta[j] ~ dnorm(0,0.01)}
+}")
+```
+
+```{r}
+df <- list(Y=Y,X=X,n=n)
+
+inits <- list(
+  list(beta = c(0, 0, 0, 0, 0, 0)), # Initial values for chain 1
+  list(beta = c(1, -1, 0.5, -0.5, 0, 0)), # Initial values for chain 2
+  list(beta = c(-1, 1, -0.5, 0.5, 0, 0)), # Initial values for chain 3
+  list(beta = c(0.5, -0.5, 1, -1, 0, 0)), # Initial values for chain 4
+  list(beta = c(-0.5, 0.5, -1, 1, 0, 0)) # Initial values for chain 5
+)
+
+model <- jags.model(mod,data=df,inits = inits, n.chains = chains,quiet=TRUE)
+update(model,burn, progress.bar="none")
+samps <- coda.samples(model,variable.names=c("beta"),n.iter = iters,n.thin=5,progress.bar="none")
+```
+
+```{r}
+summary(samps)
+```
+
+> #### Coefficients Overview [95% Credible Interval]
+
+**Significant predictor:** **β[3]** is the only coefficient with a 95% CI that does not include 0, suggesting it is a statistically significant predictor with a strong negative effect on the outcome.
+
+**Uncertain predictors:** β[1], β[2], β[4], β[5], and β[6] have wide credible intervals that include 0, indicating high uncertainty about their significance and suggesting they may not have a clear impact on the outcome.
+
+```{r}
+plot(samps)
+```
+
+> #### MCMC
+
+```{r}
+# Extract posterior samples for beta[2] and beta[3]
+beta2_posterior <- c(samps[[1]][, 2], samps[[2]][, 2])  # Beta[2]
+beta3_posterior <- c(samps[[1]][, 3], samps[[2]][, 3])  # Beta[3]
+
+combined_posterior <- data.frame(beta2 = beta2_posterior, beta3 = beta3_posterior)
+
+head(combined_posterior)
+```
+
+```{r}
+# Summary statistics for beta[2]
+beta2_summary <- summary(beta2_posterior)
+beta2_quantiles <- quantile(beta2_posterior, probs = c(0.025, 0.5, 0.975))  # 95% credible interval
+
+# Summary statistics for beta[3]
+beta3_summary <- summary(beta3_posterior)
+beta3_quantiles <- quantile(beta3_posterior, probs = c(0.025, 0.5, 0.975))  # 95% credible interval
+
+cat("Summary for beta[2]:\n")
+print(beta2_summary)
+cat("\n95% Credible Interval for beta[2]:\n")
+print(beta2_quantiles)
+cat("\n\nSummary for beta[3]:\n")
+print(beta3_summary)
+cat("\n95% Credible Interval for beta[3]:\n")
+print(beta3_quantiles)
+```
+
+> #### Histogram of β[2] and β[3]
+
+```{r}
+hist(beta2_posterior, main = "Posterior Distribution of beta[2]",
+     xlab = "beta[2]", col = "lightpink")
+hist(beta3_posterior, main = "Posterior Distribution of beta[3]",
+     xlab = "beta[3]", col = "skyblue")
+```
+
+The model suggests that the variable associated with β[3] is a significant predictor of survival, and it has a **strong negative effect**. This means that as the value of this predictor increases, the likelihood of survival decreases.
